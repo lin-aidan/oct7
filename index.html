@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Football Run Plays Demo</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f7f7f7;
+            margin: 0;
+            padding: 0;
+        }
+        .container {
+            max-width: 600px;
+            margin: 40px auto;
+            background: #fff;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+            padding: 24px;
+        }
+        h1 {
+            text-align: center;
+            margin-bottom: 24px;
+        }
+        #playSelect {
+            width: 100%;
+            padding: 8px;
+            font-size: 1rem;
+            margin-bottom: 24px;
+        }
+        #field {
+            background: #228B22;
+            border: 2px solid #333;
+            border-radius: 12px;
+            display: block;
+            margin: 0 auto;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Football Run Plays</h1>
+        <select id="playSelect">
+            <option value="inside_zone">Inside Zone</option>
+            <option value="outside_zone">Outside Zone</option>
+            <option value="trap">Trap</option>
+            <option value="power">Power</option>
+        </select>
+        <canvas id="field" width="500" height="300"></canvas>
+    </div>
+    <script>
+        const canvas = document.getElementById('field');
+        const ctx = canvas.getContext('2d');
+        const playSelect = document.getElementById('playSelect');
+
+        // Field layout
+        // 0 yard marker is y=150, -5 yard marker is y=200
+        // 5 yard marker is y=100
+        const oLine = [
+            {x: 150, y: 150}, // LT
+            {x: 190, y: 150}, // LG
+            {x: 230, y: 150}, // C
+            {x: 270, y: 150}, // RG
+            {x: 310, y: 150}, // RT
+        ];
+        // QB position
+        const qb = {x: 230, y: 200};
+        // RB position (to QB's left)
+        const rb = {x: qb.x - 30, y: qb.y};
+
+        // Play paths and backside guard pulls
+        const plays = {
+            inside_zone: {
+                name: "Inside Zone",
+                rbPath: [{x: rb.x, y: rb.y}, {x: rb.x + 40, y: 150}],
+            },
+            outside_zone: {
+                name: "Outside Zone",
+                // Run outside right tackle (RT is oLine[4])
+                rbPath: [{x: rb.x, y: rb.y}, {x: oLine[4].x + 30, y: oLine[4].y}],
+            },
+            trap: {
+                name: "Trap",
+                rbPath: [{x: rb.x, y: rb.y}, {x: rb.x + 30, y: 150}],
+                pull: {
+                    guardIdx: 1, // LG
+                    // Pull track is directly behind offensive line (y=165), from LG to RG
+                    lateralStart: {x: 190, y: 165}, // LG
+                    lateralEnd: {x: 270, y: 165}, // RG
+                    blockLength: 20 // length of perpendicular block line
+                }
+            },
+            power: {
+                name: "Power",
+                rbPath: [{x: rb.x, y: rb.y}, {x: rb.x + 60, y: 120}],
+                pull: {
+                    guardIdx: 1, // LG
+                    path: [{x: 190, y: 150}, {x: 210, y: 170}, {x: 270, y: 100}],
+                    blockLength: 20 // length of perpendicular block line
+                }
+            },
+        };
+
+        function drawField() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            // Draw green field
+            ctx.fillStyle = '#228B22';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            // Draw white yard lines for -5, 0, 5, 10 yards
+            // Space: 50px between each marker (y: 200, 150, 100, 50)
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
+            [50, 100, 150, 200].forEach(y => {
+                ctx.beginPath();
+                ctx.moveTo(40, y);
+                ctx.lineTo(460, y);
+                ctx.stroke();
+            });
+            // Draw 0 yard marker thicker
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(40, 150);
+            ctx.lineTo(460, 150);
+            ctx.stroke();
+            // Draw yardage text
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 14px Arial';
+            ctx.fillText('-5', 10, 200);
+            ctx.fillText('0', 10, 150);
+            ctx.fillText('5', 10, 100);
+            ctx.fillText('10', 10, 50);
+        }
+
+        function drawOLine() {
+            oLine.forEach((pos, idx) => {
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y, 16, 0, 2 * Math.PI);
+                ctx.fillStyle = '#333';
+                ctx.fill();
+                ctx.strokeStyle = '#222';
+                ctx.stroke();
+            });
+        }
+
+        function drawPullGuard(playKey) {
+            const play = plays[playKey];
+            if (!play.pull) return;
+            if (playKey === 'trap') {
+                // Draw lateral pull line
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(play.pull.lateralStart.x, play.pull.lateralStart.y);
+                ctx.lineTo(play.pull.lateralEnd.x, play.pull.lateralEnd.y);
+                ctx.strokeStyle = '#FFD700';
+                ctx.lineWidth = 4;
+                ctx.stroke();
+                // Draw perpendicular block line bisected by lateralEnd
+                const perpLen = play.pull.blockLength;
+                const x = play.pull.lateralEnd.x;
+                const y = play.pull.lateralEnd.y;
+                // Perpendicular is vertical (up and down from lateralEnd)
+                ctx.beginPath();
+                ctx.moveTo(x, y - perpLen/2);
+                ctx.lineTo(x, y + perpLen/2);
+                ctx.strokeStyle = '#FFD700';
+                ctx.lineWidth = 4;
+                ctx.stroke();
+                ctx.restore();
+            } else if (playKey === 'power') {
+                // Draw pull path
+                const guardPos = oLine[play.pull.guardIdx];
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(guardPos.x, guardPos.y);
+                play.pull.path.forEach((pt, i) => {
+                    ctx.lineTo(pt.x, pt.y);
+                });
+                ctx.strokeStyle = '#FFD700';
+                ctx.lineWidth = 4;
+                ctx.stroke();
+                // Draw perpendicular block line bisected by end of path
+                const end = play.pull.path[play.pull.path.length-1];
+                const perpLen = play.pull.blockLength;
+                // Perpendicular direction: estimate from last segment
+                const prev = play.pull.path[play.pull.path.length-2];
+                const dx = end.x - prev.x;
+                const dy = end.y - prev.y;
+                // Perpendicular vector
+                const mag = Math.sqrt(dx*dx + dy*dy);
+                const px = -dy / mag;
+                const py = dx / mag;
+                ctx.beginPath();
+                ctx.moveTo(end.x - px*perpLen/2, end.y - py*perpLen/2);
+                ctx.lineTo(end.x + px*perpLen/2, end.y + py*perpLen/2);
+                ctx.strokeStyle = '#FFD700';
+                ctx.lineWidth = 4;
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+
+        function drawQB() {
+            ctx.beginPath();
+            ctx.arc(qb.x, qb.y, 12, 0, 2 * Math.PI);
+            ctx.fillStyle = '#1976d2';
+            ctx.fill();
+            ctx.strokeStyle = '#222';
+            ctx.stroke();
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 12px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('Q', qb.x, qb.y);
+        }
+
+        function drawRB() {
+            ctx.beginPath();
+            ctx.arc(rb.x, rb.y, 12, 0, 2 * Math.PI);
+            ctx.fillStyle = '#388e3c';
+            ctx.fill();
+            ctx.strokeStyle = '#222';
+            ctx.stroke();
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 12px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('F', rb.x, rb.y);
+        }
+
+        function drawRBPath(path) {
+            ctx.beginPath();
+            ctx.moveTo(path[0].x, path[0].y);
+            ctx.lineTo(path[1].x, path[1].y);
+            ctx.strokeStyle = '#d32f2f';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+            // Draw arrowhead
+            const dx = path[1].x - path[0].x;
+            const dy = path[1].y - path[0].y;
+            const angle = Math.atan2(dy, dx);
+            const arrowLen = 16;
+            ctx.beginPath();
+            ctx.moveTo(path[1].x, path[1].y);
+            ctx.lineTo(path[1].x - arrowLen * Math.cos(angle - 0.3), path[1].y - arrowLen * Math.sin(angle - 0.3));
+            ctx.moveTo(path[1].x, path[1].y);
+            ctx.lineTo(path[1].x - arrowLen * Math.cos(angle + 0.3), path[1].y - arrowLen * Math.sin(angle + 0.3));
+            ctx.strokeStyle = '#d32f2f';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+
+        // Defensive line positions
+        // Defensive ends: left shoulder of LT, right shoulder of RT (opposite side of 0 yard line)
+        // Nose tackle: left shoulder of C (opposite side)
+        // 3 tech: right shoulder of RG (opposite side)
+        const defEnds = [
+            {x: oLine[0].x - 16, y: oLine[0].y - 30}, // Left end (left shoulder of LT)
+            {x: oLine[4].x + 16, y: oLine[4].y - 30}, // Right end (right shoulder of RT)
+        ];
+        const noseTackle = {x: oLine[2].x - 16, y: oLine[2].y - 30}; // Left shoulder of C
+        const threeTech = {x: oLine[3].x + 16, y: oLine[3].y - 30}; // Right shoulder of RG
+
+        function drawDefensiveLine() {
+            // Draw defensive ends
+            defEnds.forEach(pos => {
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y, 14, 0, 2 * Math.PI);
+                ctx.fillStyle = '#8B0000';
+                ctx.fill();
+                ctx.strokeStyle = '#222';
+                ctx.stroke();
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 12px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('E', pos.x, pos.y);
+            });
+            // Draw nose tackle
+            ctx.beginPath();
+            ctx.arc(noseTackle.x, noseTackle.y, 14, 0, 2 * Math.PI);
+            ctx.fillStyle = '#006699';
+            ctx.fill();
+            ctx.strokeStyle = '#222';
+            ctx.stroke();
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 12px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('N', noseTackle.x, noseTackle.y);
+            // Draw 3 tech
+            ctx.beginPath();
+            ctx.arc(threeTech.x, threeTech.y, 14, 0, 2 * Math.PI);
+            ctx.fillStyle = '#CC6600';
+            ctx.fill();
+            ctx.strokeStyle = '#222';
+            ctx.stroke();
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 12px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('T', threeTech.x, threeTech.y);
+        }
+
+        // Linebackers
+        // Mike (M): 5 yard line, left shoulder of RG
+        // Will (W): 5 yard line, left shoulder of LG
+        const mikeLB = {x: oLine[3].x - 16, y: 100};
+        const willLB = {x: oLine[1].x - 16, y: 100};
+
+        function drawLinebackers() {
+            // Mike LB
+            ctx.beginPath();
+            ctx.arc(mikeLB.x, mikeLB.y, 13, 0, 2 * Math.PI);
+            ctx.fillStyle = '#006400';
+            ctx.fill();
+            ctx.strokeStyle = '#222';
+            ctx.stroke();
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 12px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('M', mikeLB.x, mikeLB.y);
+            // Will LB
+            ctx.beginPath();
+            ctx.arc(willLB.x, willLB.y, 13, 0, 2 * Math.PI);
+            ctx.fillStyle = '#8B008B';
+            ctx.fill();
+            ctx.strokeStyle = '#222';
+            ctx.stroke();
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 12px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('W', willLB.x, willLB.y);
+        }
+
+        function renderPlay(playKey) {
+            drawField();
+            drawOLine();
+            drawDefensiveLine();
+            drawLinebackers();
+            drawPullGuard(playKey);
+            drawQB();
+            drawRB();
+            drawRBPath(plays[playKey].rbPath);
+        }
+
+        playSelect.addEventListener('change', function() {
+            renderPlay(this.value);
+        });
+
+        // Initial render
+        renderPlay(playSelect.value);
+    </script>
+</body>
+</html>
